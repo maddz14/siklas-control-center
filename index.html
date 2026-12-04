@@ -609,6 +609,17 @@ input[type=range]:disabled::-webkit-slider-thumb{background:var(--faint)}
   flex:none; background:var(--accent); color:var(--on-accent);
 }
 .micbtn.rec{background:var(--crit-dot); color:#FFFFFF}
+.cop-chips{
+  display:flex; gap:6px; padding:7px 10px 6px; border-top:1px solid var(--border);
+  overflow-x:auto; scrollbar-width:none; background:var(--card);
+}
+.cop-chips::-webkit-scrollbar{display:none}
+.cop-chip{
+  flex:none; padding:5px 9px; border-radius:999px; font-size:11px; font-weight:600;
+  border:1px solid var(--border); background:var(--card2); color:var(--text);
+  white-space:nowrap; transition:background .15s,border-color .15s,color .15s;
+}
+.cop-chip:hover{border-color:var(--accent); background:var(--accent-soft); color:var(--accent)}
 .spacetip{padding:0 12px 9px; font-family:var(--font-mono); font-size:10px; color:var(--muted)}
 
 /* ---------- Navigasi Bawah Khusus HP ---------- */
@@ -1122,13 +1133,21 @@ input[type=range]:disabled::-webkit-slider-thumb{background:var(--faint)}
     <button type="button" class="iconbtn" id="copClose" title="Tutup Asisten Suara" aria-label="Tutup Asisten Suara"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
   </div>
   <div class="msgs" id="copMsgs" aria-live="polite"></div>
+  <div class="cop-chips" id="copChips" aria-label="Pertanyaan cepat">
+    <button type="button" class="cop-chip" data-ask="Ringkasan semua rak">Ringkasan pabrik</button>
+    <button type="button" class="cop-chip" data-ask="Baki mana paling bermasalah?">Baki bermasalah</button>
+    <button type="button" class="cop-chip" data-ask="Baki mana paling panas?">Paling panas</button>
+    <button type="button" class="cop-chip" data-ask="Baki mana paling dekat panen?">Cek panen</button>
+    <button type="button" class="cop-chip" data-ask="Suhu ideal maggot berapa?">Suhu ideal</button>
+    <button type="button" class="cop-chip" data-ask="Cara atasi amonia tinggi">Atasi amonia</button>
+  </div>
   <div class="copinput">
     <label for="copText" class="sr-only">Ketik perintah untuk Asisten</label>
-    <input id="copText" type="text" placeholder="cth: gimana kondisi baki 3, naikkan kipas baki 2 ke 80%" autocomplete="off">
+    <input id="copText" type="text" placeholder="Tanya apa saja: kondisi baki/rak, masalah, panen, SOP BSF, atau atur alat..." autocomplete="off">
     <button type="button" class="iconbtn" id="copSend" title="Kirim perintah" aria-label="Kirim perintah"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button>
     <button type="button" class="micbtn" id="copMic" title="Bicara (Spasi)" aria-label="Mulai atau hentikan suara"><svg class="ic" aria-hidden="true" style="stroke-width:1.9"><use href="#i-mic"/></svg></button>
   </div>
-  <div class="spacetip">[SPASI] untuk bicara. Contoh: "baki mana paling dekat panen?" atau "nyalakan mode otomatis baki 1"</div>
+  <div class="spacetip">[SPASI] untuk bicara. Contoh: "baki mana paling bermasalah?", "suhu ideal maggot?", atau "pindah ke rak C"</div>
 </div>
 
 <!-- ====== Navigasi Bawah Khusus HP ====== -->
@@ -2268,84 +2287,372 @@ document.querySelectorAll('[data-scen]').forEach(b=>b.addEventListener('click',(
   renderInspector();renderTrayRail();updateFleetBadge();
 }));
 
-/* ================= ASISTEN SUARA ================= */
+/* ================= ASISTEN SUARA PINTAR ================= */
 const copMsgs=$('copMsgs');
+const voiceCtx={rackKey:null,trayIdx:null,lastTopic:null};
+function escHtml(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function toSpeechText(s){
+  return String(s).replace(/<[^>]+>/g,'')
+    .replace(/°C/g,' derajat Celsius')
+    .replace(/CO2e/gi,'karbon dioksida')
+    .replace(/%/g,' persen')
+    .replace(/\s+/g,' ').trim();
+}
 function copMsg(role,text,guard){
   const el=document.createElement('div');
   el.className='msg '+role+(guard?' guard':'');
-  el.innerHTML=`<div class="meta">${role==='user'?'ANDA':guard?'ASISTEN (PENGAMAN)':'ASISTEN'}</div>${text}`;
+  const body=role==='user'?escHtml(text):text;
+  el.innerHTML=`<div class="meta">${role==='user'?'ANDA':guard?'ASISTEN (PENGAMAN)':'ASISTEN SIKLAS'}</div>${body}`;
   copMsgs.appendChild(el);copMsgs.scrollTop=copMsgs.scrollHeight;
 }
 function speak(text){
   if(!('speechSynthesis'in window))return;
   try{speechSynthesis.cancel();
-    const u=new SpeechSynthesisUtterance(text);u.lang='id-ID';u.rate=1.04;
+    const u=new SpeechSynthesisUtterance(toSpeechText(text));u.lang='id-ID';u.rate=1.04;
     const v=speechSynthesis.getVoices().find(v=>(v.lang||'').toLowerCase().startsWith('id'));
     if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}
 }
-function trayFrom(txt){
-  const m=txt.match(/(?:baki|tray|bak)\s*[-–]?\s*(\d)/);
-  if(m){const n=+m[1];if(n>=1&&n<=5)return S.trays[n-1]}
-  return null;
+function normVoiceTxt(raw){
+  return raw.toLowerCase()
+    .replace(/\bpertama\b/g,'1').replace(/\bkedua\b/g,'2').replace(/\bketiga\b/g,'3').replace(/\bkeempat\b/g,'4').replace(/\bkelima\b/g,'5')
+    .replace(/\bsatu\b/g,'1').replace(/\bdua\b/g,'2').replace(/\btiga\b/g,'3').replace(/\bempat\b/g,'4').replace(/\blima\b/g,'5')
+    .replace(/celcius/g,'celsius').replace(/kelembaban/g,'kelembapan').replace(/lembab/g,'lembap')
+    .replace(/[^\w\s%°.–-]/g,' ').replace(/\s+/g,' ').trim();
+}
+function parseTarget(txt){
+  const rm=txt.match(/\b(?:rak|rack)\s*([a-d])\b/);
+  const tm=txt.match(/\b(?:baki|tray|bak)\s*(?:ke[- ]?)?([1-5])\b/);
+  let rackExplicit=false, trayExplicit=false;
+  let rk=S.rack, ti=S.selected;
+  if(rm){rk=rm[1].toUpperCase();rackExplicit=true;}
+  else if(voiceCtx.rackKey&&!/\b(ini|sekarang|aktif)\b/.test(txt)&&!/\bsemua rak\b/.test(txt)){
+    rk=voiceCtx.rackKey;
+  }
+  if(tm){ti=Number(tm[1])-1;trayExplicit=true;}
+  else if(/\b(baki|tray)\s*(berikutnya|selanjutnya|next)\b/.test(txt)){ti=(S.selected+1)%5;trayExplicit=true;}
+  else if(/\b(baki|tray)\s*(sebelumnya|prev|mundur)\b/.test(txt)){ti=(S.selected+4)%5;trayExplicit=true;}
+  else if(voiceCtx.trayIdx!=null&&!rackExplicit&&!/\b(ini|sekarang|aktif)\b/.test(txt)){ti=voiceCtx.trayIdx;}
+  if(rackExplicit){voiceCtx.rackKey=rk;if(!trayExplicit&&voiceCtx.trayIdx==null)ti=S.selected;}
+  if(trayExplicit){voiceCtx.trayIdx=ti;}
+  const list=S.allRacks[rk]||S.trays;
+  return{rackKey:rk,trayIdx:ti,tr:list[ti]||selTray(),rackExplicit,trayExplicit};
+}
+function focusTarget(rk,ti){
+  if(S.mainView!=='3d')setMainView('3d');
+  if(rk!==S.rack){$('batchSelect').value=rk;buildRack(rk);}
+  if(ti!=null&&ti!==S.selected)selectTray(ti,true);
+  else if(rk!==S.rack)selectTray(ti??S.selected,true);
 }
 function statusLine(tr){
   const d=diagFor(tr);
-  return `${tr.code}, hari ke-${tr.day} tahap ${tr.phase}. Suhu media ${fmt1(tr.tSub)} derajat, kelembapan ${fmt0(tr.rhSub)} persen, pH ${fmt1(tr.ph)}, bau amonia ${tr.mq135>60?'naik '+fmt0(tr.mq135)+' persen di atas batas normal':'dalam batas aman'}. Status: ${d.tag.toLowerCase()}, ${d.msg}`;
+  const rv=trayReadyInfo(tr);
+  const camNote=tr.day<12?'kamera belum aktif (Tahap 1)':`calon kepompong ${rv.pct}%`;
+  return `<b>Rak ${tr.rackKey} · ${tr.code}</b> (Hari ke-${tr.day}, Tahap ${tr.phase}, mode ${tr.mode}):\n• Suhu media <b>${fmt1(tr.tSub)} °C</b>, kelembapan <b>${fmt0(tr.rhSub)}%</b>, pH <b>${fmt1(tr.ph)}</b>\n• Amonia <b>+${fmt0(tr.mq135)}%</b>, kipas <b>${fmt0(tr.fanPwm)}%</b>, ${camNote}\n• Status: <b>${d.tag}</b> — ${d.msg}`;
+}
+const VOICE_KB=[
+  {keys:['suhu','panas','temperatur','dingin','ideal'],score:0,
+   ans:()=>'Suhu media ideal budidaya maggot BSF adalah <b>30–36 °C</b>. Di bawah 30 °C pertumbuhan melambat, <b>37–39 °C</b> perlu pendinginan tambahan, dan <b>≥40 °C</b> berisiko membuat maggot stres hingga mengundur jadwal panen. Pada suhu ≥37 °C dan udara kering (&lt;60%), sistem menyarankan kipas kencang + semprot kabut 30 detik.'},
+  {keys:['lembap','kelembapan','basah','kering','bungkil','pengabut','terkunci'],score:0,
+   ans:()=>'Kelembapan media ideal adalah <b>55–70%</b>. Jika kelembapan media <b>&gt;70%</b> (terlalu basah), alat otomatis <b>mengunci semprot kabut</b> agar media tidak becek dan bau. Penanganannya: naikkan kecepatan kipas dan tambahkan bungkil/pakan kering sekitar 0,5 kg.'},
+  {keys:['ph','asam','basa','netral','buffer','penetral','dosis','30 menit'],score:0,
+   ans:()=>'pH media ideal maggot adalah <b>6,0–7,5</b> (target 6,5). Jika pH turun di bawah <b>6,0</b> akibat fermentasi atau limbah cair, aktifkan <b>Penetral pH (Buffer)</b>. Sistem menerapkan <b>jeda pengaman 30 menit</b> antar pemberian penetral agar pH tidak melonjak mendadak.'},
+  {keys:['amonia','bau','gas','pengap','metana','mq135','mq4','aduk'],score:0,
+   ans:()=>'Bau amonia (sensor MQ135) idealnya rendah (&lt;40%). Jika melonjak <b>&gt;60%</b>, artinya udara di dalam pakan pengap atau fermentasi kurang oksigen. Penanganannya: setel <b>kipas 100%</b> dan <b>aduk media</b> supaya sirkulasi udara kembali lancar.'},
+  {keys:['kamera','foto','tahap','hari','hemat','kuota','daya','jadwal'],score:0,
+   ans:()=>'Kamera SIKLAS memakai jadwal hemat daya (24 foto per panen, hemat 99,1%):\n• <b>Tahap 1 (Hari 1–11):</b> Adaptasi, kamera mati.\n• <b>Tahap 2 (Hari 12–13):</b> Tumbuh, foto 2x sehari.\n• <b>Tahap 3 (Hari 14–18):</b> Siap panen, foto 4x sehari.'},
+  {keys:['panen','syarat','kepompong','prepupa','kapan'],score:0,
+   ans:()=>'Syarat baki dinyatakan <b>SIAP PANEN</b> adalah proporsi calon kepompong (prepupa) mencapai minimal <b>70%</b> dan lolos pengecekan <b>2 kali berturut-turut (2/2)</b> pada Hari ke-12 ke atas.'},
+  {keys:['kasgot','kapasitas','berat','kg','ampas','sawit','omzet','harga','emisi','co2'],score:0,
+   ans:()=>'Tiap baki menampung <b>50 kg ampas sawit</b> (1 rak = 250 kg, 4 rak = 1.000 kg total). Dalam kondisi optimal, 1 rak menghasilkan estimasi ~50 kg maggot segar, ~85 kg kasgot (pupuk organik), serta membantu menekan ~150 kg CO2e.'},
+  {keys:['macet','aman','failsafe','offline','internet','sd','mandiri'],score:0,
+   ans:()=>'SIKLAS punya dua lapis pengaman lokal:\n• <b>Mode Aman (Sensor Macet):</b> Kipas dikunci 60%, pompa penetral dan pengabut dimatikan.\n• <b>Mode Offline (Internet Putus):</b> Alat tetap mengatur kipas & menyimpan catatan sensor di memori serta foto di kartu SD, lalu otomatis sinkron saat internet kembali.'},
+  {keys:['siklas','cara kerja','apa itu','fungsi','sensor'],score:0,
+   ans:()=>'<b>SIKLAS</b> memantau 4 rak (20 baki) budidaya maggot ampas sawit secara <i>real-time</i> menggunakan sensor suhu media, kelembapan, pH, gas amonia (MQ135), metana (MQ4), serta kamera AI untuk mendeteksi kesiapan panen dan menggerakkan kipas, semprot kabut, serta pompa penetral pH secara otomatis.'}
+];
+function matchKB(txt){
+  const isQuestion=/(apa|kenapa|mengapa|gimana|bagaimana|berapa|kapan|syarat|cara|jelas|arti|fungsi|ideal|standar|sop|mengatasi|atasi|turun|naik)/.test(txt);
+  let best=null,bestScore=0;
+  for(const item of VOICE_KB){
+    let s=0;
+    for(const k of item.keys){if(txt.includes(k))s+=(k.length>=5?2:1.5);}
+    if(s>bestScore){bestScore=s;best=item;}
+  }
+  if(best&&(bestScore>=3||(isQuestion&&bestScore>=1.5)))return best.ans();
+  return null;
 }
 function handleCommand(raw){
-  const txt=raw.toLowerCase().replace(/[^\w\s%–-]/g,' ');
-  const tr=trayFrom(txt)||selTray();
-  const pct=txt.match(/(\d{1,3})\s*(?:%|persen)/);
-  let reply,say;
-  if(/(putus|offline|mati)/.test(txt)&&/(internet|jaringan)/.test(txt)){
+  const txt=normVoiceTxt(raw);
+  const tgt=parseTarget(txt);
+  const tr=tgt.tr;
+  const pct=txt.match(/(\d{1,3})\s*(?:%|persen)/)||txt.match(/\b(?:ke|jadi|set|atur|kipas)\s*(\d{1,3})\b/);
+  const hrMatch=txt.match(/(\d{1,2})\s*(?:jam|j)\b/);
+  let reply,say,guard=false;
+
+  /* 1. Sapaan & Bantuan */
+  if(/^(halo|hai|hi|hei|selamat\s+(pagi|siang|sore|malam)|permisi|tes|test)\b/.test(txt)){
+    const alerts=allFleetItems().filter(x=>x.group==='alert').length;
+    reply=`Halo! Asisten SIKLAS siap membantu. Saat ini Anda memantau <b>Rak ${S.rack} · ${selTray().code}</b>${alerts?`, dan ada <b>${alerts} baki</b> di pabrik yang butuh perhatian`:', semua rak terpantau aman'}.\nAnda bisa tanya kondisi semua rak, baki paling panas/bau, jadwal panen, SOP budidaya maggot, atau langsung memberi perintah kontrol.`;
+    say=reply;
+  }else if(/(terima\s*kasih|makasih|thanks|sip|mantap|oke\s*$)/.test(txt)){
+    reply='Sama-sama! Beri tahu saya kapan saja jika ingin mengecek rak, menganalisis masalah, atau mengatur alat.';
+    say='Sama-sama. Siap membantu kapan saja.';
+  }else if(/(bisa\s+apa|bantuan|help|fitur|daftar\s+perintah|contoh\s+perintah)/.test(txt)){
+    reply=`Saya bisa membantu dalam 4 hal:\n1. <b>Pantau & Analisa:</b> "Ringkasan semua rak", "Baki mana paling bermasalah?", "Baki mana paling panas?", "Cek rak C baki 3"\n2. <b>Kontrol Alat & 3D:</b> "Pindah ke rak D", "Naikkan kipas baki 2 ke 80%", "Jalankan saran penanganan", "Mode otomatis semua"\n3. <b>Prediksi & Panen:</b> "Prediksi 48 jam kalau kipas mati", "Baki mana siap panen?", "Estimasi hasil panen rak ini"\n4. <b>Pengetahuan BSF:</b> "Suhu ideal maggot berapa?", "Cara atasi amonia tinggi", "Syarat panen apa?"`;
+    say='Saya bisa memantau semua rak, menganalisis baki bermasalah, mengendalikan kipas atau penyemprot, memprediksi kondisi 48 jam, dan menjawab pertanyaan budidaya maggot.';
+
+  /* 2. Koneksi & Simulasi Uji */
+  }else if(/(putus|offline|matikan|mati)/.test(txt)&&/(internet|jaringan|koneksi)/.test(txt)){
     setOnline(false);reply='Uji coba internet mati diaktifkan. Alat tetap bekerja mandiri dan data disimpan sementara di memori alat.';say='Internet dimatikan. Alat bekerja secara mandiri.';
-  }else if(/(online|nyambung|hubungkan|hidup)/.test(txt)&&/(internet|kembali|lagi|server)/.test(txt)){
-    setOnline(true);reply='Koneksi server dipulihkan. Data sementara sudah disinkronkan.';say='Kembali terhubung. Data sudah disinkronkan.';
-  }else if(/(peta pabrik|semua rak|daftar baki)/.test(txt)){
+  }else if(/(online|nyambung|hubungkan|hidupkan|pulih|nyala)/.test(txt)&&/(internet|kembali|lagi|server|koneksi)/.test(txt)){
+    setOnline(true);reply='Koneksi server dipulihkan. Data sementara disinkronkan kembali.';say='Kembali terhubung. Data sudah disinkronkan.';
+  }else if(/(simulasi|uji)\s+(gas|amonia)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    document.querySelector('[data-scen="gas"]')?.click();
+    reply=`Simulasi <b>Gas Amonia Tinggi</b> diaktifkan pada Rak ${tr.rackKey} · ${tr.code}.`;say=`Simulasi gas amonia tinggi diaktifkan pada ${tr.code}.`;
+  }else if(/(simulasi|uji)\s+(panas|overheat)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    document.querySelector('[data-scen="heat"]')?.click();
+    reply=`Simulasi <b>Panas Berlebih 41 °C</b> diaktifkan pada Rak ${tr.rackKey} · ${tr.code}.`;say=`Simulasi panas berlebih diaktifkan pada ${tr.code}.`;
+  }else if(/(simulasi|uji)\s+(macet|sensor|stuck)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    document.querySelector('[data-scen="stuck"]')?.click();
+    reply=`Simulasi <b>Sensor Macet (Mode Aman)</b> diaktifkan pada Rak ${tr.rackKey} · ${tr.code}.`;say=`Simulasi sensor macet diaktifkan pada ${tr.code}.`;
+  }else if(/(reset|pulih\w*|normal\w*)\s*(simulasi|sensor|uji|kondisi)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    document.querySelector('[data-scen="reset"]')?.click();
+    reply=`Kondisi uji coba Rak ${tr.rackKey} · ${tr.code} dikembalikan ke keadaan normal.`;say=`${tr.code} dikembalikan ke kondisi normal.`;
+
+  /* 3. Otomatisasi Massal */
+  }else if(/(otomatis\w*|auto)\s*(semua|seluruh|massal)/.test(txt)||/perbaiki\s+semua/.test(txt)){
+    $('btnBulkAuto').click();
+    reply='Seluruh baki bermasalah di semua rak (kecuali sensor macet) sudah dialihkan ke mode <b>OTOMATIS</b> dengan pendinginan ditingkatkan.';
+    say='Semua baki bermasalah dialihkan ke mode otomatis.';
+
+  /* 4. Kontrol UI, Tab, Tema, & 3D */
+  }else if(/(tema\s+gelap|dark\s*mode|mode\s+gelap)/.test(txt)){
+    if(S.theme!=='dark')$('btnTheme').click();
+    reply='Tampilan diubah ke <b>Mode Gelap</b>.';say='Mode gelap diaktifkan.';
+  }else if(/(tema\s+terang|light\s*mode|mode\s+terang)/.test(txt)){
+    if(S.theme!=='light')$('btnTheme').click();
+    reply='Tampilan diubah ke <b>Mode Terang</b>.';say='Mode terang diaktifkan.';
+  }else if(/(lihat\s+penuh|reset\s+kamera|zoom\s+out|tampilan\s+penuh)/.test(txt)){
+    setMainView('3d');zoomToTray(null);
+    reply='Kamera 3D dikembalikan ke tampilan penuh seluruh rak.';say='Kamera 3D direset ke tampilan penuh.';
+  }else if(/(jeda|pause|hentikan)\s*(gerak|animasi|kipas)/.test(txt)){
+    if(!S.animPaused)$('btnPauseAnim').click();
+    reply='Animasi gerakan kipas & partikel 3D dijeda.';say='Gerakan 3D dijeda.';
+  }else if(/(lanjut|mulai|putar)\s*(gerak|animasi)/.test(txt)){
+    if(S.animPaused)$('btnPauseAnim').click();
+    reply='Animasi gerakan 3D dilanjutkan.';say='Gerakan 3D dilanjutkan.';
+  }else if(/(peta\s*pabrik|semua\s*rak|daftar\s*baki)/.test(txt)&&/(buka|lihat|tampil|ke\b|pindah)/.test(txt)||/^(peta pabrik|semua rak)$/.test(txt)){
     setMainView('fleet');
-    reply='Tampilan Semua Rak (Peta Prioritas Pabrik) dibuka. Baki diurutkan dari paling darurat sampai siap panen.';
-    say='Tampilan semua rak dibuka.';
-  }else if(/prediksi/.test(txt)){
-    setMainView('3d');
-    S.predictOpen=true;S.predictHours=24;$('predHours').value=24;
+    const items=allFleetItems();
+    const alerts=items.filter(x=>x.group==='alert').length;
+    reply=`Tampilan <b>Semua Rak</b> dibuka. Ada <b>${alerts} baki</b> butuh penanganan dari total ${items.length} baki.`;
+    say=`Tampilan semua rak dibuka. Ada ${alerts} baki butuh penanganan.`;
+  }else if(/(tab|buka|lihat)\s*(kamera|foto|vision)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);setInspTab('cam');
+    reply=`Tab <b>Kamera</b> dibuka untuk Rak ${tr.rackKey} · ${tr.code} (${camPhaseLabel(tr.day)}).`;
+    say=`Tab kamera ${tr.code} dibuka.`;
+  }else if(/(tab|buka|lihat)\s*(grafik|trend|riwayat|hasil|dampak|statistik)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);setInspTab('stats');
+    reply=`Tab <b>Hasil &amp; Grafik</b> dibuka untuk Rak ${tr.rackKey} · ${tr.code}.`;
+    say=`Tab hasil dan grafik ${tr.code} dibuka.`;
+  }else if(/(tab|buka)\s*kontrol/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);setInspTab('ctrl');
+    reply=`Tab <b>Kontrol</b> dibuka untuk Rak ${tr.rackKey} · ${tr.code}.`;
+    say=`Tab kontrol ${tr.code} dibuka.`;
+  }else if(/(kembali\s*(ke)?\s*3d|tampilan\s*3d)/.test(txt)){
+    setMainView('3d');reply='Kembali ke tampilan pantau rak 3D.';say='Kembali ke tampilan 3D.';
+
+  /* 5. Pindah Rak / Pilih Baki */
+  }else if((tgt.rackExplicit||tgt.trayExplicit)&&/(buka|pindah|ganti|pilih|fokus|lihat|geser|cek\s+di\s+3d)/.test(txt)&&!/(kipas|kabut|semprot|buffer|penetral|auto|manual|prediksi|suhu|lembap|ph|amonia|bau)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    reply=`Berpindah ke <b>Rak ${tr.rackKey} · ${tr.code}</b> (${RACKS[tr.rackKey].batch}).\n${statusLine(tr)}`;
+    say=`Berpindah ke Rak ${tr.rackKey} ${tr.code}. Status ${diagFor(tr).tag.toLowerCase()}.`;
+
+  /* 6. Jalankan Saran Penanganan Rekomendasi */
+  }else if(/(jalankan|eksekusi|terapkan|lakukan)\s*(saran|solusi|rekomendasi|penanganan|tindakan)/.test(txt)||/(perbaiki|tangani|atasi)\s*(baki|masalah|ini)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    const d=diagFor(tr);
+    execAction(d.act.key);
+    reply=`Tindakan untuk <b>Rak ${tr.rackKey} · ${tr.code}</b> dijalankan: <b>${d.act.label}</b>.`;
+    say=`Tindakan ${d.act.label} dijalankan untuk ${tr.code}.`;
+
+  /* 7. Prediksi 48 Jam (didahulukan agar frasa "kalau kipas mati" tidak memicu kontrol kipas) */
+  }else if(/(prediksi|perkiraan|proyeksi|ramal|nanti|besok|lusa)/.test(txt)||(/\b\d{1,2}\s*(?:jam|j)\b/.test(txt)&&/(kalau|jika|kipas|suhu|lembap)/.test(txt))){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    const hrs=hrMatch?clamp(+hrMatch[1],6,48):24;
+    let scen=S.predictScen;
+    if(/kipas\s*mati/.test(txt))scen='fanoff';
+    else if(/(kipas\s*optimal|optimal|85)/.test(txt))scen='fanopt';
+    else if(/(panas|ruang|\+4)/.test(txt))scen='hotday';
+    else if(/(saat\s*ini|sekarang|normal)/.test(txt))scen='current';
+    S.predictOpen=true;S.predictHours=hrs;S.predictScen=scen;
+    $('predHours').value=hrs;$('predScen').value=scen;
     $('btnPredict').setAttribute('aria-pressed','true');$('predictBar').classList.add('open');
     renderPredict();
-    const p=predictTrayAt(tr,24,S.predictScen);
-    reply=`Prediksi 24 jam ke depan untuk ${tr.code}: perkiraan suhu ${fmt1(p.tSub)} °C dengan kipas ${Math.round(p.fanPwm)}%.`;
+    const p=predictTrayAt(tr,hrs,scen);
+    const scenLbl={current:'kondisi saat ini',fanoff:'kipas mati',fanopt:'kipas optimal 85%',hotday:'ruangan +4°C'}[scen];
+    reply=`Prediksi <b>+${hrs} jam</b> untuk <b>Rak ${tr.rackKey} · ${tr.code}</b> (${scenLbl}): suhu diperkirakan <b>${fmt1(p.tSub)} °C</b>, kelembapan <b>${fmt0(p.rhSub)}%</b>, kipas ${Math.round(p.fanPwm)}%${p.shiftH>0?`. Waspada panen berisiko mundur ±${p.shiftH} jam`:'. Jadwal panen aman tepat waktu'}.`;
     say=reply;
-  }else if(/panen/.test(txt)){
-    let best=null;for(const t of S.trays){const days=Object.keys(t.vision);if(!days.length)continue;
-      const last=t.vision[days[days.length-1]];
-      if(!best||last.ratio>best.r.ratio)best={t,r:last,day:+days[days.length-1]}}
-    if(!best){reply='Belum ada baki yang masuk jadwal foto (Hari ke-12 ke atas). Semua masih Tahap 1 dengan kamera mati.';say=reply}
-    else{const pctv=Math.round(best.r.ratio*100);
-      const ready=best.r.ratio>=0.7&&best.r.valid>=2;
-      reply=`Paling dekat panen: ${best.t.code} (Hari ke-${best.t.day}), calon kepompong ${pctv}%, tercek ${best.r.valid}/2. Status: ${ready?'SIAP PANEN!':'belum siap, lanjut pemantauan 4x sehari'}.`;}
-    say=reply;
-  }else if(/(kondisi|status|gimana|bagaimana|cek|lapor)/.test(txt)){
-    reply=statusLine(tr);say=reply;
-  }else if(/(auto[- ]?pilot|autopilot|mode auto|otomatis)/.test(txt)){
-    tr.mode='AUTO';reply=`Mode otomatis ${tr.code} aktif. Alat akan menjaga suhu 30-36 °C dan mengatur kipas secara otomatis.`;say=`Mode otomatis ${tr.code} aktif.`;
-  }else if(/(naik\w*|tingkat\w*|turun\w*|set|atur)\s+(kipas|fan)/.test(txt)){
-    if(tr.stuck){reply='Tidak bisa mengubah kipas: sensor sedang macet sehingga kipas dikunci aman di 60%.';say=reply}
+
+  /* 8. Kontrol Aktuator: Reset Jeda Buffer, Mode, Kipas, Kabut, Buffer */
+  }else if(/reset\s+(jeda|timer|cooldown)\s*(buffer|penetral|ph)?/.test(txt)){
+    tr.lastDose=null;reply=`Jeda penetral pH untuk Rak ${tr.rackKey} · ${tr.code} direset (mode uji coba). Pengaman 30 menit kembali siap.`;say='Jeda penetral pH direset.';
+  }else if(/(auto[- ]?pilot|autopilot|mode\s*auto|otomatis)/.test(txt)&&!/(apa|bagaimana|gimana|kenapa)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    tr.mode='AUTO';reply=`Mode <b>OTOMATIS</b> Rak ${tr.rackKey} · ${tr.code} aktif. Alat akan menjaga suhu 30–36 °C secara otomatis.`;say=`Mode otomatis ${tr.code} aktif.`;
+  }else if(/mode\s*manual/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    tr.mode='MANUAL';reply=`Mode <b>MANUAL</b> Rak ${tr.rackKey} · ${tr.code} aktif. Kecepatan kipas kini mengikuti pengaturan operator.`;say=`Mode manual ${tr.code} aktif.`;
+  }else if(/(kipas|fan|blower)/.test(txt)&&/(naik|tingkat|turun|pelan|kencang|set|atur|ubah|ganti|mati|nyala|penuh|maksimal|max)/.test(txt)&&!/(kalau|jika|seandainya|prediksi)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    if(tr.stuck){guard=true;reply=`Tidak bisa mengubah kipas Rak ${tr.rackKey} · ${tr.code}: sensor sedang macet sehingga kipas dikunci aman di 60%.`;say=reply}
     else{
-      let v=pct?+pct[1]:(/turun/.test(txt)?30:Math.min(100,tr.fanPwm+25));
-      if(/turun/.test(txt)&&pct===null)v=Math.max(0,tr.fanPwm-25);
+      let v;
+      if(/(penuh|maksimal|max|full)/.test(txt))v=100;
+      else if(/(matikan|mati|stop|off|nol)/.test(txt))v=0;
+      else if(pct)v=clamp(+pct[1],0,100);
+      else if(/(turun|pelan|kurang)/.test(txt))v=Math.max(0,Math.round(tr.fanPwm-25));
+      else v=Math.min(100,Math.round(tr.fanPwm+25));
       setFan(tr,v,true);sendCommand('SET_FAN',tr,`kecepatan=${v}% (suara)`);
-      reply=`Kipas ${tr.code} diatur ke ${v}% (mode MANUAL). Pengaman lolos, perintah dijalankan alat.`;say=`Kipas ${tr.code} ke ${v} persen.`;}
-  }else if(/(pengabut|mist|kabut|semprot)/.test(txt)){
-    if(tr.rhSub>70){reply=`Ditolak pengaman: kelembapan media ${tr.code} sudah ${fmt1(tr.rhSub)}% (> 70%). Penyemprot terkunci otomatis.`;say='Ditolak. Kelembapan di atas tujuh puluh persen. Penyemprot terkunci.'}
-    else{tr.mistLeft=30;tr.mistOn=true;sendCommand('PULSE_MIST',tr,'30 dtk (suara)');reply=`Semprot kabut ${tr.code} selama 30 detik dimulai, kelembapan aman.`;say='Semprot kabut tiga puluh detik dimulai.'}
-  }else if(/(buffer|penyangga|penetral|dosis|dosing|perbaiki\s*ph)/.test(txt)){
-    if(tr.lastDose!=null&&(S.time-tr.lastDose)<1800){reply=`Ditolak: tunggu jeda penetral pH minimal 30 menit (sisa ${fmtCooldown(tr)}). Ketik "reset jeda buffer" untuk uji coba ulang.`;say='Ditolak. Jeda tiga puluh menit belum selesai.'}
-    else{tr.lastDose=S.time;tr.pumpUntil=S.time+12;sendCommand('DOSE_BUFFER',tr,`pH ${fmt1(tr.ph)} (suara)`);reply=`Penetral pH ${tr.code} dialirkan, pH ${fmt1(tr.ph)} menuju target 6,5.`;say='Penetral pH dialirkan.'}
-  }else if(/reset\s+jeda\s+(buffer|penetral)/.test(txt)){
-    tr.lastDose=null;reply='Jeda penetral pH direset (mode uji coba). Pengaman 30 menit kembali siap.';say='Jeda penetral pH direset.';
+      reply=`Kipas <b>Rak ${tr.rackKey} · ${tr.code}</b> diatur ke <b>${v}%</b> (mode MANUAL). Pengaman lolos, perintah dijalankan alat.`;
+      say=`Kipas ${tr.code} diatur ke ${v} persen.`;
+    }
+  }else if(/(pengabut|mist|kabut|semprot)/.test(txt)&&!/(kenapa|terkunci|fungsi|apa|kapan)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    if(tr.stuck){guard=true;reply=`Ditolak pengaman: sensor ${tr.code} sedang macet sehingga penyemprot dimatikan.`;say=reply}
+    else if(tr.rhSub>70){guard=true;reply=`Ditolak pengaman: kelembapan media ${tr.code} sudah ${fmt1(tr.rhSub)}% (&gt;70%). Penyemprot terkunci otomatis.`;say='Ditolak. Kelembapan di atas tujuh puluh persen. Penyemprot terkunci.'}
+    else{tr.mistLeft=30;tr.mistOn=true;sendCommand('PULSE_MIST',tr,'30 dtk (suara)');reply=`Semprot kabut <b>Rak ${tr.rackKey} · ${tr.code}</b> selama 30 detik dimulai.`;say=`Semprot kabut ${tr.code} tiga puluh detik dimulai.`}
+  }else if(/(buffer|penyangga|penetral|dosis|dosing|perbaiki\s*ph|turun\w*\s*asam)/.test(txt)&&!/(apa|kenapa|fungsi|jeda)/.test(txt)){
+    focusTarget(tgt.rackKey,tgt.trayIdx);
+    if(tr.stuck){guard=true;reply=`Ditolak pengaman: sensor ${tr.code} macet, pompa penetral dinonaktifkan.`;say=reply}
+    else if(tr.lastDose!=null&&(S.time-tr.lastDose)<1800){guard=true;reply=`Ditolak: tunggu jeda penetral pH minimal 30 menit (sisa ${fmtCooldown(tr)}). Katakan "reset jeda buffer" untuk uji coba.`;say='Ditolak. Jeda tiga puluh menit belum selesai.'}
+    else{tr.lastDose=S.time;tr.pumpUntil=S.time+12;sendCommand('DOSE_BUFFER',tr,`pH ${fmt1(tr.ph)} (suara)`);reply=`Penetral pH <b>Rak ${tr.rackKey} · ${tr.code}</b> dialirkan (pH ${fmt1(tr.ph)} menuju 6,5).`;say='Penetral pH dialirkan.'}
+
+  /* 9. Analisa Pabrik / Semua Rak */
+  }else if(/(ringkasan|rekap|laporan|kondisi\s+pabrik|semua\s+rak|seluruh\s+rak|keseluruhan|berapa\s+baki\s+bermasalah|status\s+pabrik)/.test(txt)){
+    const items=allFleetItems();
+    const alerts=items.filter(x=>x.group==='alert');
+    const readies=items.filter(x=>x.group==='ready');
+    let hSum=0, revSum=0;
+    for(const k of Object.keys(RACKS)){const imp=calcRackImpact(S.allRacks[k]||[]);hSum+=imp.health;revSum+=imp.rupiah;}
+    const avgH=Math.round(hSum/Object.keys(RACKS).length);
+    const top=alerts[0];
+    reply=`<b>Ringkasan Pabrik (4 Rak · 20 Baki · 1.000 kg):</b>\n• Kesehatan rata-rata: <b>${avgH}%</b> (estimasi total panen 4 rak: <b>${fmtRp(revSum)}</b>)\n• Butuh perhatian: <b>${alerts.length} baki</b> | Siap panen: <b>${readies.length} baki</b>${top?`\n• Prioritas #1: <b>Rak ${top.tr.rackKey} · ${top.tr.code}</b> (${top.d.tag}: ${top.d.msg})`:'\n• Semua baki dalam kondisi stabil.'}`;
+    say=`Ringkasan pabrik: kesehatan rata-rata ${avgH} persen. Ada ${alerts.length} baki butuh perhatian dan ${readies.length} baki siap panen.${top?` Prioritas utama di Rak ${top.tr.rackKey} ${top.tr.code}, status ${top.d.tag.toLowerCase()}.`:''}`;
+
+  /* 10. Cari Baki Bermasalah / Darurat */
+  }else if(/(mana|siapa|apa)\b.*(bermasalah|darurat|bahaya|waspada|kritis|prioritas|rusak|macet|error|perlu\s+tindakan|tindakan)/.test(txt)||/^(baki bermasalah|cek masalah|ada masalah)$/.test(txt)){
+    const alerts=allFleetItems().filter(x=>x.group==='alert');
+    if(!alerts.length){
+      reply='Kabar baik: saat ini <b>tidak ada baki bermasalah</b> di keempat rak. Semua parameter masih dalam batas aman.';
+      say='Saat ini tidak ada baki bermasalah di semua rak.';
+    }else{
+      const list=alerts.slice(0,4).map((x,idx)=>`${idx+1}. <b>Rak ${x.tr.rackKey} · ${x.tr.code}</b> (${x.d.tag}): ${x.d.why}`).join('\n');
+      const top=alerts[0].tr;
+      voiceCtx.rackKey=top.rackKey;voiceCtx.trayIdx=top.idx;
+      reply=`Ditemukan <b>${alerts.length} baki</b> yang butuh penanganan:\n${list}\n<i>Katakan "buka rak ${top.rackKey} baki ${top.idx+1}" atau "jalankan saran" untuk menanganinya.</i>`;
+      say=`Ada ${alerts.length} baki butuh penanganan. Paling mendesak di Rak ${top.rackKey} ${top.code}, ${alerts[0].d.msg}`;
+    }
+
+  /* 11. Cari Nilai Ekstrem (Paling Panas/Dingin/Bau/Asam/Basah/Kering) */
+  }else if(/paling\s+(panas|tinggi\s+suhu|dingin|sejuk|bau|amonia|asam|basah|lembap|kering|tua|lama|muda|kencang)/.test(txt)){
+    const scopeAll=!/rak\s*(ini|[a-d])\b/.test(txt);
+    const pool=scopeAll?allFleetItems().map(x=>x.tr):(S.allRacks[tgt.rackKey]||S.trays);
+    let pick=pool[0], metric='';
+    if(/paling\s+(panas|tinggi\s+suhu)/.test(txt)){pick=pool.reduce((a,b)=>b.tSub>a.tSub?b:a);metric=`suhu <b>${fmt1(pick.tSub)} °C</b>`;}
+    else if(/paling\s+(dingin|sejuk)/.test(txt)){pick=pool.reduce((a,b)=>b.tSub<a.tSub?b:a);metric=`suhu <b>${fmt1(pick.tSub)} °C</b>`;}
+    else if(/paling\s+(bau|amonia)/.test(txt)){pick=pool.reduce((a,b)=>b.mq135>a.mq135?b:a);metric=`amonia <b>+${fmt0(pick.mq135)}%</b>`;}
+    else if(/paling\s+asam/.test(txt)){pick=pool.reduce((a,b)=>b.ph<a.ph?b:a);metric=`pH <b>${fmt1(pick.ph)}</b>`;}
+    else if(/paling\s+(basah|lembap)/.test(txt)){pick=pool.reduce((a,b)=>b.rhSub>a.rhSub?b:a);metric=`kelembapan <b>${fmt1(pick.rhSub)}%</b>`;}
+    else if(/paling\s+kering/.test(txt)){pick=pool.reduce((a,b)=>b.rhSub<a.rhSub?b:a);metric=`kelembapan <b>${fmt1(pick.rhSub)}%</b>`;}
+    else if(/paling\s+kencang/.test(txt)){pick=pool.reduce((a,b)=>b.fanPwm>a.fanPwm?b:a);metric=`kipas <b>${fmt0(pick.fanPwm)}%</b>`;}
+    else if(/paling\s+(tua|lama)/.test(txt)){pick=pool.reduce((a,b)=>b.day>a.day?b:a);metric=`hari ke-<b>${pick.day}</b>`;}
+    else{pick=pool.reduce((a,b)=>b.day<a.day?b:a);metric=`hari ke-<b>${pick.day}</b>`;}
+    voiceCtx.rackKey=pick.rackKey;voiceCtx.trayIdx=pick.idx;
+    reply=`${scopeAll?'Di seluruh pabrik':'Di Rak '+tgt.rackKey}, yang sesuai adalah <b>Rak ${pick.rackKey} · ${pick.code}</b> dengan ${metric} (status: ${diagFor(pick).tag}).`;
+    say=reply;
+
+  /* 12. Cek Jadwal Panen & Dampak Ekonomi */
+  }else if(/(hasil\s*panen|nilai\s*panen|rupiah|omzet|kasgot|ekonomi|kesehatan\s*rak|emisi)/.test(txt)){
+    const list=S.allRacks[tgt.rackKey]||S.trays;
+    const imp=calcRackImpact(list);
+    reply=`<b>Estimasi Hasil Rak ${tgt.rackKey} (${RACKS[tgt.rackKey].batch}):</b>\n• Kesehatan rak: <b>${imp.health}%</b>\n• Estimasi maggot: <b>${fmt1(imp.maggotKg)} kg</b> · Kasgot: <b>${fmt1(imp.kasgotKg)} kg</b>\n• Nilai ekonomi: <b>${fmtRp(imp.rupiah)}</b> · Tekan emisi: <b>${imp.co2Kg} kg CO2e</b>${imp.stressedCount?`\n• Catatan: ${imp.stressedCount} baki bermasalah (potensi susut ${fmtRp(imp.activePenalty)}).`:''}`;
+    say=`Estimasi hasil Rak ${tgt.rackKey}: kesehatan ${imp.health} persen, maggot ${fmt1(imp.maggotKg)} kilogram, nilai ekonomi sekitar ${fmtRp(imp.rupiah)}.`;
+  }else if(/panen/.test(txt)&&!/(syarat|kapan|apa\s+itu)/.test(txt)){
+    const scopeAll=/(semua|pabrik|mana)/.test(txt)&&!tgt.rackExplicit&&!tgt.trayExplicit;
+    const pool=scopeAll?allFleetItems().map(x=>x.tr):(S.allRacks[tgt.rackKey]||S.trays);
+    let best=null;
+    for(const t of pool){
+      const days=Object.keys(t.vision);if(!days.length)continue;
+      const last=t.vision[days[days.length-1]];
+      if(!best||last.ratio>best.r.ratio)best={t,r:last};
+    }
+    if(!best){reply='Belum ada baki yang masuk jadwal foto (Hari ke-12 ke atas). Semua masih Tahap 1 dengan kamera mati.';say=reply}
+    else{
+      const pctv=Math.round(best.r.ratio*100), ready=best.r.ratio>=0.7&&best.r.valid>=2;
+      voiceCtx.rackKey=best.t.rackKey;voiceCtx.trayIdx=best.t.idx;
+      reply=`Paling dekat panen${scopeAll?' di seluruh pabrik':''}: <b>Rak ${best.t.rackKey} · ${best.t.code}</b> (Hari ke-${best.t.day}), calon kepompong <b>${pctv}%</b> (tercek ${best.r.valid}/2). Status: <b>${ready?'SIAP PANEN!':'belum siap, pantau terus 4x sehari'}</b>.`;
+      say=reply;
+    }
+
+  /* 13. Diagnosa Kenapa / Saran */
+  }else if(/^(kenapa|mengapa|apa\s+masalah|solusi|saran|penanganan|harus\s+ngapain)\b/.test(txt)||/(kenapa|penyebab|solusi|saran|penanganan)\b.*(baki|rak|ini)/.test(txt)){
+    const d=diagFor(tr);
+    reply=`<b>Diagnosa Rak ${tr.rackKey} · ${tr.code} (${d.tag}):</b>\n• Penyebab: ${d.why}\n• Penjelasan: ${d.msg}\n• Saran tindakan: <b>${d.act.label}</b> (katakan "jalankan saran" untuk eksekusi).`;
+    say=`Diagnosa Rak ${tr.rackKey} ${tr.code}, status ${d.tag.toLowerCase()}. ${d.msg} Disarankan ${d.act.label}.`;
+
+  /* 14. Pertanyaan Pengetahuan / SOP (cek sebelum metrik spesifik jika berbentuk tanya umum tanpa target baki/rak eksplisit) */
+  }else if(!tgt.trayExplicit&&!tgt.rackExplicit&&/(ideal|syarat|cara\s+atasi|mengatasi|fungsi|apa\s+itu|tahap\s+budidaya|mengapa\s+kamera|kenapa\s+kamera|kenapa\s+pengabut|berapa\s+kg|kapasitas)/.test(txt)&&matchKB(txt)){
+    reply=matchKB(txt);say=reply;
+
+  /* 15. Pertanyaan Metrik Spesifik pada Baki/Rak */
+  }else if((tgt.trayExplicit||tgt.rackExplicit||/\b(baki|rak|ini|sekarang)\b/.test(txt))&&/(suhu|temperatur|lembap|kelembapan|ph|asam|amonia|bau|gas|metana|kipas|hari|tahap|umur|mode|kamera|kepompong)/.test(txt)&&!/(ideal|standar|berapa\s+sih\s+normal)/.test(txt)){
+    const d=diagFor(tr);
+    if(/(suhu|temperatur)/.test(txt)){
+      reply=`Suhu media <b>Rak ${tr.rackKey} · ${tr.code}</b> saat ini <b>${fmt1(tr.tSub)} °C</b> (suhu udara ${fmt1(tr.tAir)} °C). Batas ideal 30–36 °C; status: <b>${d.tag}</b>.`;
+    }else if(/(lembap|kelembapan)/.test(txt)){
+      reply=`Kelembapan media <b>Rak ${tr.rackKey} · ${tr.code}</b> saat ini <b>${fmt1(tr.rhSub)}%</b> (udara ${fmt1(tr.rhAir)}%). Idealnya 55–70%${tr.rhSub>70?' — saat ini terlalu basah sehingga semprot kabut dikunci':''}.`;
+    }else if(/\b(ph|asam)\b/.test(txt)){
+      reply=`Keasaman (pH) <b>Rak ${tr.rackKey} · ${tr.code}</b> saat ini <b>${fmt1(tr.ph)}</b> (ideal 6,0–7,5).${tr.ph<6?' Media agak asam, Anda bisa alirkan penetral pH.':''}`;
+    }else if(/(amonia|bau|gas|metana)/.test(txt)){
+      reply=`Kadar amonia (MQ135) <b>Rak ${tr.rackKey} · ${tr.code}</b> saat ini <b>+${fmt0(tr.mq135)}%</b> dan metana (MQ4) <b>+${fmt0(tr.mq4)}%</b>.${tr.mq135>60?' Udara pengap/bahaya! Disarankan kipas 100% dan aduk media.':' Masih dalam batas aman.'}`;
+    }else if(/(kipas|fan)/.test(txt)){
+      reply=`Kipas <b>Rak ${tr.rackKey} · ${tr.code}</b> berjalan di <b>${fmt0(tr.fanPwm)}%</b> (mode <b>${tr.mode}</b>)${tr.stuck?' — terkunci aman karena sensor macet':''}.`;
+    }else if(/(kamera|kepompong)/.test(txt)){
+      const rv=trayReadyInfo(tr);
+      reply=tr.day<12?`Kamera <b>Rak ${tr.rackKey} · ${tr.code}</b> sedang mati (Hari ke-${tr.day}, Tahap 1). Foto dimulai pada Hari ke-12.`:`Kamera <b>Rak ${tr.rackKey} · ${tr.code}</b> (${camPhaseLabel(tr.day)}): calon kepompong <b>${rv.pct}%</b> — ${rv.ready?'SIAP PANEN!':'belum siap panen'}.`;
+    }else{
+      reply=`<b>Rak ${tr.rackKey} · ${tr.code}</b> berada di <b>Hari ke-${tr.day}</b> (Tahap ${tr.phase}), mode <b>${tr.mode}</b>.`;
+    }
+    say=reply;
+
+  /* 16. Cek Kondisi / Status Umum Baki atau Rak */
+  }else if(/(kondisi|status|gimana|bagaimana|cek|lapor|info|detail)/.test(txt)||tgt.trayExplicit||tgt.rackExplicit){
+    if(tgt.rackExplicit&&!tgt.trayExplicit&&/(rak\s*[a-d])/.test(txt)){
+      const list=S.allRacks[tgt.rackKey]||S.trays;
+      const imp=calcRackImpact(list);
+      const lines=list.map(t=>`• ${t.code}: ${fmt1(t.tSub)}°C, lembap ${fmt0(t.rhSub)}%, pH ${fmt1(t.ph)}, ${diagFor(t).tag}`).join('\n');
+      reply=`<b>Kondisi Rak ${tgt.rackKey} (${RACKS[tgt.rackKey].batch}) · Kesehatan ${imp.health}%:</b>\n${lines}`;
+      say=`Rak ${tgt.rackKey}, kesehatan ${imp.health} persen. ${imp.stressedCount?`Ada ${imp.stressedCount} baki perlu perhatian.`:'Semua baki dalam kondisi aman.'}`;
+    }else{
+      reply=statusLine(tr);say=reply;
+    }
+
+  /* 17. Knowledge Base Umum */
   }else{
-    reply='Perintah belum dikenali. Coba: "Gimana kondisi baki 3?", "Baki mana paling dekat panen?", "Naikkan kipas baki 2 ke 80%", "Nyalakan mode otomatis baki 1", "Buka semua rak", atau "Prediksi baki 3".';
-    say='Perintah belum dikenali. Silakan coba contoh perintah lain.';
+    const kb=matchKB(txt);
+    if(kb){reply=kb;say=kb;}
+    else{
+      const d=diagFor(tr);
+      reply=`Maaf, saya belum menangkap maksud "${escHtml(raw)}".\nSaat ini fokus di <b>Rak ${tr.rackKey} · ${tr.code}</b> (suhu ${fmt1(tr.tSub)} °C, status ${d.tag}).\nCoba tanya misalnya:\n• "Ringkasan semua rak"\n• "Baki mana paling bermasalah?"\n• "Kenapa baki ${tr.idx+1} ${d.tag.toLowerCase()}?"\n• "Suhu ideal maggot berapa?"`;
+      say='Maaf, saya belum memahami pertanyaan itu. Silakan coba contoh pertanyaan di layar.';
+    }
   }
-  copMsg('bot',reply,reply.startsWith('Ditolak')||reply.startsWith('Tidak bisa'));
+
+  copMsg('bot',reply,guard||reply.startsWith('Ditolak')||reply.startsWith('Tidak bisa'));
   speak(say);
   renderInspector();
 }
@@ -2379,12 +2686,18 @@ $('copMic').addEventListener('click',toggleListen);
 $('copSend').addEventListener('click',()=>{const v=$('copText').value.trim();
   if(!v)return;copMsg('user',v);$('copText').value='';handleCommand(v)});
 $('copText').addEventListener('keydown',e=>{if(e.key==='Enter')$('copSend').click()});
+if($('copChips')){
+  $('copChips').querySelectorAll('.cop-chip').forEach(btn=>btn.addEventListener('click',()=>{
+    const q=btn.dataset.ask;if(!q)return;
+    copMsg('user',q);handleCommand(q);
+  }));
+}
 function openCop(){
   $('copilot').classList.add('open');S.copOpen=true;
   $('fabVoice').setAttribute('aria-expanded','true');
   $('mnavVoice').classList.add('on');
   if(!copMsgs.children.length){
-    copMsg('bot','Asisten SIKLAS siap membantu. Anda bisa cek kondisi baki, tanya jadwal panen, atau atur kipas dan penyemprot.\nContoh: "Gimana kondisi baki 3?" atau tekan [Spasi] untuk bicara.');
+    copMsg('bot','Asisten SIKLAS siap membantu! Anda bisa bertanya kondisi semua rak, baki paling panas/bermasalah, jadwal panen, SOP budidaya maggot, atau memberi perintah kontrol.\nKetik di bawah, klik tombol cepat, atau tekan <b>[Spasi]</b> untuk bicara.');
   }
 }
 function closeCop(){
@@ -2394,7 +2707,7 @@ function closeCop(){
 }
 $('fabVoice').addEventListener('click',()=>{
   if(S.copOpen)closeCop();
-  else{openCop();speak('Asisten Siklas siap.')}
+  else{openCop();speak('Asisten Siklas siap membantu.')}
 });
 $('copClose').addEventListener('click',()=>{closeCop();$('fabVoice').focus()});
 
