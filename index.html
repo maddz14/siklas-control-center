@@ -2293,9 +2293,20 @@ const voiceCtx={rackKey:null,trayIdx:null,lastTopic:null};
 function escHtml(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function toSpeechText(s){
   return String(s).replace(/<[^>]+>/g,'')
-    .replace(/°C/g,' derajat Celsius')
+    .replace(/&gt;/g,'>').replace(/&lt;/g,'<').replace(/&amp;/g,'&')
+    .replace(/Rp\s*([\d.]+)/gi,'$1 rupiah')
+    .replace(/(\d)\s*°C/gi,'$1 derajat Celsius').replace(/°C/g,' derajat Celsius')
     .replace(/CO2e/gi,'karbon dioksida')
+    .replace(/(\d)\s*kg\b/gi,'$1 kilogram')
+    .replace(/\bdtk\b/gi,'detik')
     .replace(/%/g,' persen')
+    .replace(/[≥>=]{1,2}\s*/g,'minimal ')
+    .replace(/[≤<=]{1,2}\s*/g,'maksimal ')
+    .replace(/>\s*/g,'lebih dari ')
+    .replace(/<\s*/g,'kurang dari ')
+    .replace(/±\s*/g,'sekitar ')
+    .replace(/\bAUTO\b/g,'otomatis')
+    .replace(/[·•]/g,', ')
     .replace(/\s+/g,' ').trim();
 }
 function copMsg(role,text,guard){
@@ -2305,12 +2316,43 @@ function copMsg(role,text,guard){
   el.innerHTML=`<div class="meta">${role==='user'?'ANDA':guard?'ASISTEN (PENGAMAN)':'ASISTEN SIKLAS'}</div>${body}`;
   copMsgs.appendChild(el);copMsgs.scrollTop=copMsgs.scrollHeight;
 }
+let idVoice=null, voicesReady=false, warnedNoIdVoice=false;
+function pickIdVoice(){
+  if(!('speechSynthesis'in window))return null;
+  const voices=speechSynthesis.getVoices()||[];
+  if(voices.length)voicesReady=true;
+  idVoice=voices.find(v=>/^id([-_]|$)/i.test(v.lang||''))
+    ||voices.find(v=>/(indones|bahasa|gadis|ardi|damayanti)/i.test((v.name||'')+' '+(v.lang||'')))
+    ||null;
+  return idVoice;
+}
+if('speechSynthesis'in window){
+  pickIdVoice();
+  speechSynthesis.addEventListener?.('voiceschanged',pickIdVoice);
+}
+function speakNow(text){
+  try{
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(toSpeechText(text));
+    u.lang='id-ID';u.rate=1.02;u.pitch=1.0;
+    const v=pickIdVoice();
+    if(v){
+      u.voice=v;
+      u.lang=v.lang||'id-ID';
+    }else if(voicesReady&&!warnedNoIdVoice){
+      warnedNoIdVoice=true;
+      copMsg('bot','Catatan suara: browser/perangkat ini belum memiliki paket suara Bahasa Indonesia, sehingga pelafalan suara bisa terdengar beraksen asing. Semua teks & perintah tetap 100% Bahasa Indonesia.',true);
+    }
+    speechSynthesis.speak(u);
+  }catch(e){}
+}
 function speak(text){
   if(!('speechSynthesis'in window))return;
-  try{speechSynthesis.cancel();
-    const u=new SpeechSynthesisUtterance(toSpeechText(text));u.lang='id-ID';u.rate=1.04;
-    const v=speechSynthesis.getVoices().find(v=>(v.lang||'').toLowerCase().startsWith('id'));
-    if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}
+  if(!voicesReady&&!(speechSynthesis.getVoices()||[]).length){
+    setTimeout(()=>speakNow(text),140);
+  }else{
+    speakNow(text);
+  }
 }
 function normVoiceTxt(raw){
   return raw.toLowerCase()
@@ -2355,7 +2397,7 @@ const VOICE_KB=[
   {keys:['lembap','kelembapan','basah','kering','bungkil','pengabut','terkunci'],score:0,
    ans:()=>'Kelembapan media ideal adalah <b>55–70%</b>. Jika kelembapan media <b>&gt;70%</b> (terlalu basah), alat otomatis <b>mengunci semprot kabut</b> agar media tidak becek dan bau. Penanganannya: naikkan kecepatan kipas dan tambahkan bungkil/pakan kering sekitar 0,5 kg.'},
   {keys:['ph','asam','basa','netral','buffer','penetral','dosis','30 menit'],score:0,
-   ans:()=>'pH media ideal maggot adalah <b>6,0–7,5</b> (target 6,5). Jika pH turun di bawah <b>6,0</b> akibat fermentasi atau limbah cair, aktifkan <b>Penetral pH (Buffer)</b>. Sistem menerapkan <b>jeda pengaman 30 menit</b> antar pemberian penetral agar pH tidak melonjak mendadak.'},
+   ans:()=>'pH media ideal maggot adalah <b>6,0–7,5</b> (target 6,5). Jika pH turun di bawah <b>6,0</b> akibat fermentasi atau limbah cair, aktifkan <b>Penetral pH</b>. Sistem menerapkan <b>jeda pengaman 30 menit</b> antar pemberian penetral agar pH tidak melonjak mendadak.'},
   {keys:['amonia','bau','gas','pengap','metana','mq135','mq4','aduk'],score:0,
    ans:()=>'Bau amonia (sensor MQ135) idealnya rendah (&lt;40%). Jika melonjak <b>&gt;60%</b>, artinya udara di dalam pakan pengap atau fermentasi kurang oksigen. Penanganannya: setel <b>kipas 100%</b> dan <b>aduk media</b> supaya sirkulasi udara kembali lancar.'},
   {keys:['kamera','foto','tahap','hari','hemat','kuota','daya','jadwal'],score:0,
@@ -2365,9 +2407,9 @@ const VOICE_KB=[
   {keys:['kasgot','kapasitas','berat','kg','ampas','sawit','omzet','harga','emisi','co2'],score:0,
    ans:()=>'Tiap baki menampung <b>50 kg ampas sawit</b> (1 rak = 250 kg, 4 rak = 1.000 kg total). Dalam kondisi optimal, 1 rak menghasilkan estimasi ~50 kg maggot segar, ~85 kg kasgot (pupuk organik), serta membantu menekan ~150 kg CO2e.'},
   {keys:['macet','aman','failsafe','offline','internet','sd','mandiri'],score:0,
-   ans:()=>'SIKLAS punya dua lapis pengaman lokal:\n• <b>Mode Aman (Sensor Macet):</b> Kipas dikunci 60%, pompa penetral dan pengabut dimatikan.\n• <b>Mode Offline (Internet Putus):</b> Alat tetap mengatur kipas & menyimpan catatan sensor di memori serta foto di kartu SD, lalu otomatis sinkron saat internet kembali.'},
+   ans:()=>'SIKLAS punya dua lapis pengaman lokal:\n• <b>Mode Aman (Sensor Macet):</b> Kipas dikunci 60%, pompa penetral dan pengabut dimatikan.\n• <b>Mode Tanpa Internet:</b> Alat tetap mengatur kipas &amp; menyimpan catatan sensor di memori serta foto di kartu SD, lalu otomatis sinkron saat internet kembali.'},
   {keys:['siklas','cara kerja','apa itu','fungsi','sensor'],score:0,
-   ans:()=>'<b>SIKLAS</b> memantau 4 rak (20 baki) budidaya maggot ampas sawit secara <i>real-time</i> menggunakan sensor suhu media, kelembapan, pH, gas amonia (MQ135), metana (MQ4), serta kamera AI untuk mendeteksi kesiapan panen dan menggerakkan kipas, semprot kabut, serta pompa penetral pH secara otomatis.'}
+   ans:()=>'<b>SIKLAS</b> memantau 4 rak (20 baki) budidaya maggot ampas sawit secara langsung menggunakan sensor suhu media, kelembapan, pH, gas amonia, gas metana, serta kamera pintar untuk mendeteksi kesiapan panen dan menggerakkan kipas, semprot kabut, serta pompa penetral pH secara otomatis.'}
 ];
 function matchKB(txt){
   const isQuestion=/(apa|kenapa|mengapa|gimana|bagaimana|berapa|kapan|syarat|cara|jelas|arti|fungsi|ideal|standar|sop|mengatasi|atasi|turun|naik)/.test(txt);
@@ -2391,13 +2433,13 @@ function handleCommand(raw){
   /* 1. Sapaan & Bantuan */
   if(/^(halo|hai|hi|hei|selamat\s+(pagi|siang|sore|malam)|permisi|tes|test)\b/.test(txt)){
     const alerts=allFleetItems().filter(x=>x.group==='alert').length;
-    reply=`Halo! Asisten SIKLAS siap membantu. Saat ini Anda memantau <b>Rak ${S.rack} · ${selTray().code}</b>${alerts?`, dan ada <b>${alerts} baki</b> di pabrik yang butuh perhatian`:', semua rak terpantau aman'}.\nAnda bisa tanya kondisi semua rak, baki paling panas/bau, jadwal panen, SOP budidaya maggot, atau langsung memberi perintah kontrol.`;
+    reply=`Halo! Asisten SIKLAS siap membantu. Saat ini Anda memantau <b>Rak ${S.rack} · ${selTray().code}</b>${alerts?`, dan ada <b>${alerts} baki</b> di pabrik yang butuh perhatian`:', semua rak terpantau aman'}.\nAnda bisa tanya kondisi semua rak, baki paling panas/bau, jadwal panen, panduan budidaya maggot, atau langsung memberi perintah kontrol.`;
     say=reply;
   }else if(/(terima\s*kasih|makasih|thanks|sip|mantap|oke\s*$)/.test(txt)){
     reply='Sama-sama! Beri tahu saya kapan saja jika ingin mengecek rak, menganalisis masalah, atau mengatur alat.';
     say='Sama-sama. Siap membantu kapan saja.';
   }else if(/(bisa\s+apa|bantuan|help|fitur|daftar\s+perintah|contoh\s+perintah)/.test(txt)){
-    reply=`Saya bisa membantu dalam 4 hal:\n1. <b>Pantau & Analisa:</b> "Ringkasan semua rak", "Baki mana paling bermasalah?", "Baki mana paling panas?", "Cek rak C baki 3"\n2. <b>Kontrol Alat & 3D:</b> "Pindah ke rak D", "Naikkan kipas baki 2 ke 80%", "Jalankan saran penanganan", "Mode otomatis semua"\n3. <b>Prediksi & Panen:</b> "Prediksi 48 jam kalau kipas mati", "Baki mana siap panen?", "Estimasi hasil panen rak ini"\n4. <b>Pengetahuan BSF:</b> "Suhu ideal maggot berapa?", "Cara atasi amonia tinggi", "Syarat panen apa?"`;
+    reply=`Saya bisa membantu dalam 4 hal:\n1. <b>Pantau & Analisa:</b> "Ringkasan semua rak", "Baki mana paling bermasalah?", "Baki mana paling panas?", "Cek rak C baki 3"\n2. <b>Kontrol Alat & 3D:</b> "Pindah ke rak D", "Naikkan kipas baki 2 ke 80%", "Jalankan saran penanganan", "Mode otomatis semua"\n3. <b>Prediksi & Panen:</b> "Prediksi 48 jam kalau kipas mati", "Baki mana siap panen?", "Estimasi hasil panen rak ini"\n4. <b>Panduan Budidaya Maggot:</b> "Suhu ideal maggot berapa?", "Cara atasi amonia tinggi", "Syarat panen apa?"`;
     say='Saya bisa memantau semua rak, menganalisis baki bermasalah, mengendalikan kipas atau penyemprot, memprediksi kondisi 48 jam, dan menjawab pertanyaan budidaya maggot.';
 
   /* 2. Koneksi & Simulasi Uji */
@@ -2697,7 +2739,7 @@ function openCop(){
   $('fabVoice').setAttribute('aria-expanded','true');
   $('mnavVoice').classList.add('on');
   if(!copMsgs.children.length){
-    copMsg('bot','Asisten SIKLAS siap membantu! Anda bisa bertanya kondisi semua rak, baki paling panas/bermasalah, jadwal panen, SOP budidaya maggot, atau memberi perintah kontrol.\nKetik di bawah, klik tombol cepat, atau tekan <b>[Spasi]</b> untuk bicara.');
+    copMsg('bot','Asisten SIKLAS siap membantu! Anda bisa bertanya kondisi semua rak, baki paling panas/bermasalah, jadwal panen, panduan budidaya maggot, atau memberi perintah kontrol.\nKetik di bawah, klik tombol cepat, atau tekan <b>[Spasi]</b> untuk bicara.');
   }
 }
 function closeCop(){
