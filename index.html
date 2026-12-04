@@ -1129,7 +1129,6 @@ input[type=range]:disabled::-webkit-slider-thumb{background:var(--faint)}
     <svg class="ic" aria-hidden="true" style="width:15px;height:15px;color:var(--accent)"><use href="#i-mic"/></svg>
     <h2 class="panel-title" id="h-cop">Asisten Suara &amp; Perintah</h2>
     <span style="flex:1"></span>
-    <button type="button" class="chip ok" id="copVoiceBtn" title="Status suara Bahasa Indonesia (klik untuk bisukan/aktifkan)">SUARA ID</button>
     <span class="chip ok" id="copStatus">SIAP</span>
     <button type="button" class="iconbtn" id="copClose" title="Tutup Asisten Suara" aria-label="Tutup Asisten Suara"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
   </div>
@@ -2317,74 +2316,17 @@ function copMsg(role,text,guard){
   el.innerHTML=`<div class="meta">${role==='user'?'ANDA':guard?'ASISTEN (PENGAMAN)':'ASISTEN SIKLAS'}</div>${body}`;
   copMsgs.appendChild(el);copMsgs.scrollTop=copMsgs.scrollHeight;
 }
-let idVoice=null, voicesReady=false, warnedNoIdVoice=false, voiceMuted=false, pendingSpeak=null, voiceWaitTimer=null;
-function updateVoiceBtn(){
-  const btn=$('copVoiceBtn');
-  if(!btn)return;
-  if(voiceMuted){btn.textContent='BISU';btn.className='chip';return;}
-  if(idVoice){btn.textContent='SUARA ID';btn.className='chip ok';return;}
-  if(voicesReady){btn.textContent='TANPA SUARA ID';btn.className='chip warn';return;}
-  btn.textContent='CEK SUARA...';btn.className='chip';
-}
-function pickIdVoice(){
-  if(!('speechSynthesis'in window))return null;
-  const voices=speechSynthesis.getVoices()||[];
-  if(voices.length)voicesReady=true;
-  idVoice=voices.find(v=>/^id([-_]|$)/i.test(v.lang||''))
-    ||voices.find(v=>/(indones|bahasa|gadis|ardi|damayanti|andika)/i.test((v.name||'')+' '+(v.lang||'')))
-    ||null;
-  updateVoiceBtn();
-  return idVoice;
-}
-function speakNow(text){
-  if(voiceMuted||!('speechSynthesis'in window))return;
-  try{
-    const v=pickIdVoice();
-    if(v){
-      speechSynthesis.cancel();
-      const u=new SpeechSynthesisUtterance(toSpeechText(text));
-      u.voice=v;
-      u.lang=v.lang||'id-ID';
-      u.rate=1.02;u.pitch=1.0;
-      speechSynthesis.speak(u);
-    }else if(voicesReady){
-      // Jangan memaksa suara Bahasa Inggris membaca teks Bahasa Indonesia
-      if(!warnedNoIdVoice){
-        warnedNoIdVoice=true;
-        copMsg('bot','Suara otomatis dibisukan karena browser/tab ini hanya memiliki suara Bahasa Inggris (tidak ada paket suara Bahasa Indonesia). Untuk mendengar suara Bahasa Indonesia asli, buka web ini di <b>Google Chrome</b> atau <b>Microsoft Edge</b>, atau pasang paket suara Bahasa Indonesia di Windows. Jawaban teks &amp; perintah tetap 100% Bahasa Indonesia.',true);
-      }
-    }
-  }catch(e){}
+function speak(text){
+  if(!('speechSynthesis'in window))return;
+  try{speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(toSpeechText(text));u.lang='id-ID';u.rate=1.04;
+    const v=speechSynthesis.getVoices().find(v=>(v.lang||'').toLowerCase().startsWith('id'));
+    if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}
 }
 if('speechSynthesis'in window){
-  pickIdVoice();
-  speechSynthesis.addEventListener?.('voiceschanged',()=>{
-    pickIdVoice();
-    if(pendingSpeak){const t=pendingSpeak;pendingSpeak=null;if(voiceWaitTimer){clearTimeout(voiceWaitTimer);voiceWaitTimer=null;}speakNow(t);}
-  });
+  speechSynthesis.getVoices();
+  speechSynthesis.addEventListener?.('voiceschanged',()=>speechSynthesis.getVoices());
 }
-function speak(text){
-  if(voiceMuted||!('speechSynthesis'in window))return;
-  if(!voicesReady&&!(speechSynthesis.getVoices()||[]).length){
-    pendingSpeak=text;
-    if(voiceWaitTimer)clearTimeout(voiceWaitTimer);
-    voiceWaitTimer=setTimeout(()=>{
-      voiceWaitTimer=null;
-      const t=pendingSpeak;pendingSpeak=null;
-      voicesReady=true;pickIdVoice();
-      if(t)speakNow(t);
-    },550);
-  }else{
-    speakNow(text);
-  }
-}
-$('copVoiceBtn')?.addEventListener('click',()=>{
-  voiceMuted=!voiceMuted;
-  if(voiceMuted){try{speechSynthesis.cancel()}catch(e){}}
-  else if(idVoice){speakNow('Suara Bahasa Indonesia aktif.');}
-  else{warnedNoIdVoice=false;speakNow('Cek suara');}
-  updateVoiceBtn();
-});
 function normVoiceTxt(raw){
   return raw.toLowerCase()
     .replace(/\bpertama\b/g,'1').replace(/\bkedua\b/g,'2').replace(/\bketiga\b/g,'3').replace(/\bkeempat\b/g,'4').replace(/\bkelima\b/g,'5')
